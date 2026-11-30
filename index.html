@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- app version 2.1.1 — Records › Export: pick exactly which absence types go in the message (e.g. only RSO, or OSL + LL); new modern look: bottom tab bar (Parade · Records · History · More), Present/Out tiles, All/In/Out filter, swipe to mark In/Out, hold for a person's timeline, searchable reason sheet, light/dark; CFC added to employee ranks; OVERSEAS EXERCISE reason under Others; Starship sound effects (More › Sound); one record per absence (start/end by date + AM/PM/Stay-in) with sticky Out; AM/PM/Stay-in in one Parade tab with its own Stay-in order; one-file Backup (Data + History); monthly reason export messages; Data last-day field; employee reordering; date-aware ORD; in-app Guide; Starliner Console style -->
+<!-- app version 2.1.2 — Records › Export can also be narrowed to one person; 2.1.1: pick exactly which absence types go in the message (e.g. only RSO, or OSL + LL); new modern look: bottom tab bar (Parade · Records · History · More), Present/Out tiles, All/In/Out filter, swipe to mark In/Out, hold for a person's timeline, searchable reason sheet, light/dark; CFC added to employee ranks; OVERSEAS EXERCISE reason under Others; Starship sound effects (More › Sound); one record per absence (start/end by date + AM/PM/Stay-in) with sticky Out; AM/PM/Stay-in in one Parade tab with its own Stay-in order; one-file Backup (Data + History); monthly reason export messages; Data last-day field; employee reordering; date-aware ORD; in-app Guide; Starliner Console style -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -626,7 +626,7 @@ button, select, input, textarea { font-family: inherit; }
 
 <script>
   // ================= CONFIG =================
-  var APP_VERSION = '2.1.1';
+  var APP_VERSION = '2.1.2';
   var DEFAULT_REASONS = [
     ['MC', 'MC'], ['AM MA', 'Out'], ['PM MA', 'Out'], ['OSL', 'Leave'], ['LL', 'Leave'],
     ['OFF', 'Leave'], ['RSO', 'Out'], ['OOC', 'Out'], ['ASA CURRENT', 'OnDuty'], ['ASA OUTGOING', 'OnDuty'],
@@ -2349,11 +2349,12 @@ button, select, input, textarea { font-family: inherit; }
       return { rec: r, first: first, last: last, month: first.slice(0, 7) };
     }).filter(function (x) { return !!x.first; });
   }
-  function buildReasonExportText_(catKey, month, subF, types) {
+  function buildReasonExportText_(catKey, month, subF, types, personId) {
     var allTypes = reasonExportEntries_(catKey).map(function (x) { return x.rec.reasonName; }).filter(function (n, i, a) { return a.indexOf(n) === i; });
     var subset = types && types.length && allTypes.some(function (n) { return types.indexOf(n) === -1; });
     var entries = reasonExportEntries_(catKey).filter(function (x) {
       if (types && types.length && types.indexOf(x.rec.reasonName) === -1) return false;
+      if (personId && personId !== 'ALL' && x.rec.employeeId !== personId) return false;
       if (month !== 'ALL' && x.month !== month) return false;
       if (subF && subF !== 'ALL') {
         var e = APP.employees.filter(function (y) { return y.id === x.rec.employeeId; })[0];
@@ -2429,11 +2430,24 @@ button, select, input, textarea { font-family: inherit; }
       months.map(function (m) { return '<option value="' + m + '"' + (m === month ? ' selected' : '') + '>' + monthLabel_(m) + '</option>'; }).join('') + '</select></div>' +
       '<div class="field-row"><label>Sub-unit</label><select id="rxSub"><option value="ALL">All</option>' +
       APP.subUnits.map(function (su) { return '<option value="' + esc(su.name) + '"' + (su.name === subF ? ' selected' : '') + '>' + esc(su.name) + '</option>'; }).join('') + '</select></div></div>' +
+      '<div class="field-row"><label>Person</label><select id="rxPerson"></select></div>' +
       '<textarea class="export-textarea" id="rxText" readonly></textarea>' +
       '<div class="field-row-2" style="margin:10px 0 4px;"><button class="btn savebtn" id="rxShare">Share</button><button class="btn" id="rxCopy">Copy</button></div>' +
       '<button class="modal-close" id="modalClose">Close</button></div></div>';
     document.getElementById('modalRoot').innerHTML = html;
-    var box = document.getElementById('rxTypes'), ta = document.getElementById('rxText'), mSel = document.getElementById('rxMonth'), sSel = document.getElementById('rxSub');
+    var box = document.getElementById('rxTypes'), ta = document.getElementById('rxText'), mSel = document.getElementById('rxMonth'), sSel = document.getElementById('rxSub'), pSel = document.getElementById('rxPerson');
+    // People who have at least one record, in parade order, limited to the chosen sub-unit.
+    var withRecords = {};
+    cats.forEach(function (k) { reasonExportEntries_(k).forEach(function (x) { withRecords[x.rec.employeeId] = true; }); });
+    function fillPeople() {
+      var keep = pSel.value || 'ALL';
+      var list = sortPeopleBySubUnitOrder_(APP.employees).filter(function (e) { return withRecords[e.id] && (sSel.value === 'ALL' || e.subUnit === sSel.value); });
+      pSel.innerHTML = '<option value="ALL">Everyone</option>' + list.map(function (e) {
+        return '<option value="' + esc(e.id) + '">' + esc(e.rank + ' ' + e.name) + (isTrue(e.isORD) ? ' (ORD)' : '') + '</option>';
+      }).join('');
+      pSel.value = list.some(function (e) { return e.id === keep; }) ? keep : 'ALL';
+    }
+    fillPeople();
     function drawTypes() {
       box.innerHTML = cats.filter(function (k) { return typesByCat[k].length; }).map(function (k) {
         var all = typesByCat[k].every(function (n) { return sel[n]; });
@@ -2457,13 +2471,14 @@ button, select, input, textarea { font-family: inherit; }
       recordsExportSel = Object.assign({}, sel);
       drawTypes();
       var parts = cats.filter(function (k) { return typesByCat[k].some(function (n) { return sel[n]; }); }).map(function (k) {
-        return buildReasonExportText_(k, mSel.value, sSel.value, typesByCat[k].filter(function (n) { return sel[n]; }));
+        return buildReasonExportText_(k, mSel.value, sSel.value, typesByCat[k].filter(function (n) { return sel[n]; }), pSel.value);
       });
       ta.value = parts.length ? parts.join('\n\n') : 'Pick at least one type above.';
     }
     update();
     mSel.addEventListener('change', update);
-    sSel.addEventListener('change', update);
+    sSel.addEventListener('change', function () { fillPeople(); update(); });
+    pSel.addEventListener('change', update);
     ta.addEventListener('click', function () { ta.select(); });
     document.getElementById('modalOverlay').addEventListener('click', function (ev) { if (ev.target.id === 'modalOverlay') closeModal(); });
     document.getElementById('modalClose').addEventListener('click', closeModal);
