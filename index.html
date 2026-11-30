@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- app version 2.1.0 — new modern look: bottom tab bar (Parade · Records · History · More), Present/Out tiles, All/In/Out filter, swipe to mark In/Out, hold for a person's timeline, searchable reason sheet, light/dark; CFC added to employee ranks; OVERSEAS EXERCISE reason under Others; Starship sound effects (More › Sound); one record per absence (start/end by date + AM/PM/Stay-in) with sticky Out; AM/PM/Stay-in in one Parade tab with its own Stay-in order; one-file Backup (Data + History); monthly reason export messages; Data last-day field; employee reordering; date-aware ORD; in-app Guide; Starliner Console style -->
+<!-- app version 2.1.1 — Records › Export: pick exactly which absence types go in the message (e.g. only RSO, or OSL + LL); new modern look: bottom tab bar (Parade · Records · History · More), Present/Out tiles, All/In/Out filter, swipe to mark In/Out, hold for a person's timeline, searchable reason sheet, light/dark; CFC added to employee ranks; OVERSEAS EXERCISE reason under Others; Starship sound effects (More › Sound); one record per absence (start/end by date + AM/PM/Stay-in) with sticky Out; AM/PM/Stay-in in one Parade tab with its own Stay-in order; one-file Backup (Data + History); monthly reason export messages; Data last-day field; employee reordering; date-aware ORD; in-app Guide; Starliner Console style -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -288,6 +288,7 @@
   }
 }
 html, body { background: var(--bg); color: var(--text); font-family: var(--font-body); }
+button, select, input, textarea { font-family: inherit; }
 #app { max-width: 520px; padding: calc(8px + env(safe-area-inset-top, 0px)) 16px calc(150px + env(safe-area-inset-bottom, 0px)); }
 
 /* bottom tab bar */
@@ -324,6 +325,8 @@ html, body { background: var(--bg); color: var(--text); font-family: var(--font-
 /* summary tiles */
 .export-btn { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; margin-bottom: 14px; font-size: 15px; }
 .export-btn svg { width: 18px; height: 18px; }
+#btnRecordsExport { display: inline-flex; align-items: center; gap: 6px; }
+#btnRecordsExport svg { width: 16px; height: 16px; }
 .sum { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; margin-bottom: 14px; }
 .sum-tile { background: var(--panel); border: none; border-radius: 18px; padding: 14px 16px; box-shadow: var(--shadow); text-align: left; display: flex; flex-direction: column; gap: 6px; font-family: inherit; color: var(--text); min-width: 0; }
 .sum-cap { font-size: 13px; font-weight: 600; color: var(--text-dim); }
@@ -623,7 +626,7 @@ html, body { background: var(--bg); color: var(--text); font-family: var(--font-
 
 <script>
   // ================= CONFIG =================
-  var APP_VERSION = '2.1.0';
+  var APP_VERSION = '2.1.1';
   var DEFAULT_REASONS = [
     ['MC', 'MC'], ['AM MA', 'Out'], ['PM MA', 'Out'], ['OSL', 'Leave'], ['LL', 'Leave'],
     ['OFF', 'Leave'], ['RSO', 'Out'], ['OOC', 'Out'], ['ASA CURRENT', 'OnDuty'], ['ASA OUTGOING', 'OnDuty'],
@@ -2346,8 +2349,11 @@ html, body { background: var(--bg); color: var(--text); font-family: var(--font-
       return { rec: r, first: first, last: last, month: first.slice(0, 7) };
     }).filter(function (x) { return !!x.first; });
   }
-  function buildReasonExportText_(catKey, month, subF) {
+  function buildReasonExportText_(catKey, month, subF, types) {
+    var allTypes = reasonExportEntries_(catKey).map(function (x) { return x.rec.reasonName; }).filter(function (n, i, a) { return a.indexOf(n) === i; });
+    var subset = types && types.length && allTypes.some(function (n) { return types.indexOf(n) === -1; });
     var entries = reasonExportEntries_(catKey).filter(function (x) {
+      if (types && types.length && types.indexOf(x.rec.reasonName) === -1) return false;
       if (month !== 'ALL' && x.month !== month) return false;
       if (subF && subF !== 'ALL') {
         var e = APP.employees.filter(function (y) { return y.id === x.rec.employeeId; })[0];
@@ -2355,7 +2361,9 @@ html, body { background: var(--bg); color: var(--text); font-family: var(--font-
       }
       return true;
     });
-    var lines = [REASON_EXPORT_TITLE[catKey]];
+    var picked = subset ? types.filter(function (n) { return allTypes.indexOf(n) !== -1; }) : null;
+    var lines = [picked ? 'PERSONNEL ON ' + picked.join(' / ') : REASON_EXPORT_TITLE[catKey]];
+    var showName = picked ? picked.length > 1 || picked[0] === 'OTHER' || picked[0] === 'OVERSEAS EXERCISE' || picked[0] === 'COURSE' : REASON_EXPORT_SHOWS_NAME[catKey];
     if (!entries.length) { lines.push(''); lines.push('No records' + (month !== 'ALL' ? ' for ' + monthLabel_(month) : '') + '.'); return lines.join('\n'); }
     var months = entries.map(function (x) { return x.month; }).filter(function (m, i, a) { return a.indexOf(m) === i; }).sort();
     var empOrder = sortPeopleBySubUnitOrder_(APP.employees).map(function (e) { return e.id; });
@@ -2380,38 +2388,93 @@ html, body { background: var(--bg); color: var(--text); font-family: var(--font-
         lines.push(who + ' - ' + recs.length + (recs.length === 1 ? ' time' : ' times') + ord);
         recs.forEach(function (x, i) {
           var range = x.first === x.last ? formatDDMMYY_(x.first) : formatDDMMYY_(x.first) + '-' + formatDDMMYY_(x.last);
-          lines.push((i + 1) + '. (' + range + ')' + (REASON_EXPORT_SHOWS_NAME[catKey] ? ' (' + reasonExportType_(x.rec) + ')' : ''));
+          lines.push((i + 1) + '. (' + range + ')' + (showName ? ' (' + reasonExportType_(x.rec) + ')' : ''));
         });
       });
     });
     return lines.join('\n');
   }
+  /** Records › Export. Pick the absence types to include (any mix across
+   *  MC, Leaves, MA, Offs and Others), a month and a sub-unit; the message
+   *  has one section per category, in the usual format. Picking only some
+   *  types of a category titles that section with them, e.g.
+   *  "PERSONNEL ON RSO / OOC". */
+  var recordsExportSel = null;
   function openReasonExportModal_(catKey) {
-    var months = reasonExportEntries_(catKey).map(function (x) { return x.month; }).filter(function (m, i, a) { return a.indexOf(m) === i; }).sort().reverse();
+    var cats = Object.keys(REASON_CATEGORIES);
+    var typesByCat = {}, counts = {};
+    cats.forEach(function (k) {
+      typesByCat[k] = [];
+      reasonExportEntries_(k).forEach(function (x) {
+        var n = x.rec.reasonName;
+        if (typesByCat[k].indexOf(n) === -1) typesByCat[k].push(n);
+        counts[n] = (counts[n] || 0) + 1;
+      });
+      typesByCat[k].sort(function (a, b) { return counts[b] - counts[a]; });
+    });
+    var sel = {};
+    if (catKey && typesByCat[catKey]) typesByCat[catKey].forEach(function (n) { sel[n] = true; });
+    else if (recordsExportSel) sel = Object.assign({}, recordsExportSel);
+    var months = [];
+    cats.forEach(function (k) { reasonExportEntries_(k).forEach(function (x) { if (months.indexOf(x.month) === -1) months.push(x.month); }); });
+    months.sort().reverse();
     var month = months.indexOf(APP.date.slice(0, 7)) !== -1 ? APP.date.slice(0, 7) : (months[0] || 'ALL');
-    var subF = absenceSubFilter[catKey] || 'ALL';
-    var html = '<div class="modal-overlay" id="modalOverlay"><div class="modal-sheet">' +
-      '<h3>Export ' + esc(REASON_CATEGORIES[catKey].label) + '</h3>' +
-      '<div class="field-row-2">' +
+    var subF = (catKey && absenceSubFilter[catKey]) || 'ALL';
+
+    var html = '<div class="modal-overlay" id="modalOverlay"><div class="modal-sheet" role="dialog" aria-label="Export records">' +
+      '<h3>Export records</h3><div class="sub" style="margin-bottom:12px;">Tap the types to put in the message. Tap a heading to pick or clear its whole group.</div>' +
+      '<div id="rxTypes"></div>' +
+      '<div class="field-row-2" style="margin-top:6px;">' +
       '<div class="field-row"><label>Month</label><select id="rxMonth"><option value="ALL"' + (month === 'ALL' ? ' selected' : '') + '>All months</option>' +
       months.map(function (m) { return '<option value="' + m + '"' + (m === month ? ' selected' : '') + '>' + monthLabel_(m) + '</option>'; }).join('') + '</select></div>' +
       '<div class="field-row"><label>Sub-unit</label><select id="rxSub"><option value="ALL">All</option>' +
       APP.subUnits.map(function (su) { return '<option value="' + esc(su.name) + '"' + (su.name === subF ? ' selected' : '') + '>' + esc(su.name) + '</option>'; }).join('') + '</select></div></div>' +
       '<textarea class="export-textarea" id="rxText" readonly></textarea>' +
-      '<button class="btn full" id="rxCopy" style="margin:10px 0 8px;">COPY TO CLIPBOARD</button>' +
-      '<button class="modal-close" id="modalClose">CLOSE</button></div></div>';
+      '<div class="field-row-2" style="margin:10px 0 4px;"><button class="btn savebtn" id="rxShare">Share</button><button class="btn" id="rxCopy">Copy</button></div>' +
+      '<button class="modal-close" id="modalClose">Close</button></div></div>';
     document.getElementById('modalRoot').innerHTML = html;
-    var ta = document.getElementById('rxText'), mSel = document.getElementById('rxMonth'), sSel = document.getElementById('rxSub');
-    var refreshText = function () { ta.value = buildReasonExportText_(catKey, mSel.value, sSel.value); };
-    refreshText();
-    mSel.addEventListener('change', refreshText);
-    sSel.addEventListener('change', refreshText);
+    var box = document.getElementById('rxTypes'), ta = document.getElementById('rxText'), mSel = document.getElementById('rxMonth'), sSel = document.getElementById('rxSub');
+    function drawTypes() {
+      box.innerHTML = cats.filter(function (k) { return typesByCat[k].length; }).map(function (k) {
+        var all = typesByCat[k].every(function (n) { return sel[n]; });
+        return '<div class="sh-label" style="margin-top:4px;"><button class="rx-cat" data-rxcat="' + k + '" style="all:unset;cursor:pointer;font:inherit;color:' + (all ? 'var(--accent)' : 'inherit') + ';">' + esc(REASON_CATEGORIES[k].label) + (all ? ' · all' : '') + '</button></div>' +
+          '<div class="chiprow" style="flex-wrap:wrap;">' + typesByCat[k].map(function (n) {
+            return '<button class="chip' + (sel[n] ? ' active' : '') + '" data-rxtype="' + esc(n) + '" aria-pressed="' + (sel[n] ? 'true' : 'false') + '">' + esc(n) + ' · ' + counts[n] + '</button>';
+          }).join('') + '</div>';
+      }).join('') || '<div class="empty-hint">No records yet.</div>';
+      box.querySelectorAll('[data-rxtype]').forEach(function (b) {
+        b.addEventListener('click', function () { var n = b.getAttribute('data-rxtype'); if (sel[n]) delete sel[n]; else sel[n] = true; update(); });
+      });
+      box.querySelectorAll('[data-rxcat]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var k = b.getAttribute('data-rxcat'), all = typesByCat[k].every(function (n) { return sel[n]; });
+          typesByCat[k].forEach(function (n) { if (all) delete sel[n]; else sel[n] = true; });
+          update();
+        });
+      });
+    }
+    function update() {
+      recordsExportSel = Object.assign({}, sel);
+      drawTypes();
+      var parts = cats.filter(function (k) { return typesByCat[k].some(function (n) { return sel[n]; }); }).map(function (k) {
+        return buildReasonExportText_(k, mSel.value, sSel.value, typesByCat[k].filter(function (n) { return sel[n]; }));
+      });
+      ta.value = parts.length ? parts.join('\n\n') : 'Pick at least one type above.';
+    }
+    update();
+    mSel.addEventListener('change', update);
+    sSel.addEventListener('change', update);
     ta.addEventListener('click', function () { ta.select(); });
     document.getElementById('modalOverlay').addEventListener('click', function (ev) { if (ev.target.id === 'modalOverlay') closeModal(); });
     document.getElementById('modalClose').addEventListener('click', closeModal);
     document.getElementById('rxCopy').addEventListener('click', function () {
       ta.select();
       try { navigator.clipboard.writeText(ta.value); showToast('Copied.'); } catch (err) { document.execCommand('copy'); showToast('Copied.'); }
+    });
+    document.getElementById('rxShare').addEventListener('click', async function () {
+      try { if (navigator.share) { await navigator.share({ text: ta.value }); return; } } catch (err) { if (err && err.name === 'AbortError') return; }
+      ta.select();
+      try { navigator.clipboard.writeText(ta.value); showToast('Sharing isn\'t available here, so it was copied instead.'); } catch (err) { document.execCommand('copy'); showToast('Copied.'); }
     });
   }
 
@@ -2456,7 +2519,7 @@ html, body { background: var(--bg); color: var(--text); font-family: var(--font-
     var html = '';
 
     if (REASON_CATEGORIES[dataSubTab]) {
-      html += '<h1 class="page-title">Records</h1><div class="chiprow">' + Object.keys(REASON_CATEGORIES).map(function (k) {
+      html += '<header class="pv-head"><h1 class="pv-title">Records</h1><button class="btn small" id="btnRecordsExport">' + ICON.share + ' Export</button></header><div class="chiprow">' + Object.keys(REASON_CATEGORIES).map(function (k) {
         return '<button class="chip ' + (dataSubTab === k ? 'active' : '') + '" data-datatab="' + k + '">' + REASON_CATEGORIES[k].label + '</button>';
       }).join('') + '</div>';
     } else {
@@ -3845,6 +3908,8 @@ html, body { background: var(--bg); color: var(--text); font-family: var(--font-
     else if (mainTab === 'backup') bindBackupEvents();
     else if (mainTab === 'guide') { /* static page */ }
     else bindUpdateDataEvents();
+    var rxAll = document.getElementById('btnRecordsExport');
+    if (rxAll) rxAll.addEventListener('click', function () { openReasonExportModal_(null); });
   }
 
   document.addEventListener('DOMContentLoaded', function () {
