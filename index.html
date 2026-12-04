@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- app version 2.1.2 — Records › Export can also be narrowed to one person; 2.1.1: pick exactly which absence types go in the message (e.g. only RSO, or OSL + LL); new modern look: bottom tab bar (Parade · Records · History · More), Present/Out tiles, All/In/Out filter, swipe to mark In/Out, hold for a person's timeline, searchable reason sheet, light/dark; CFC added to employee ranks; OVERSEAS EXERCISE reason under Others; Starship sound effects (More › Sound); one record per absence (start/end by date + AM/PM/Stay-in) with sticky Out; AM/PM/Stay-in in one Parade tab with its own Stay-in order; one-file Backup (Data + History); monthly reason export messages; Data last-day field; employee reordering; date-aware ORD; in-app Guide; Starliner Console style -->
+<!-- app version 2.2.0 — people have a first parade (start date + AM/PM/Stay-in) and a last parade on their ORD date, so older dates only list who was there; History edit: CDS/CDO are dropdowns and can be saved on their own; the list behind a sheet no longer scrolls or takes taps; the screen keeps its place after a change and the changed row flashes; 2.1.2: Records › Export can also be narrowed to one person; 2.1.1: pick exactly which absence types go in the message (e.g. only RSO, or OSL + LL); new modern look: bottom tab bar (Parade · Records · History · More), Present/Out tiles, All/In/Out filter, swipe to mark In/Out, hold for a person's timeline, searchable reason sheet, light/dark; CFC added to employee ranks; OVERSEAS EXERCISE reason under Others; Starship sound effects (More › Sound); one record per absence (start/end by date + AM/PM/Stay-in) with sticky Out; AM/PM/Stay-in in one Parade tab with its own Stay-in order; one-file Backup (Data + History); monthly reason export messages; Data last-day field; employee reordering; date-aware ORD; in-app Guide; Starliner Console style -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -289,6 +289,13 @@
 }
 html, body { background: var(--bg); color: var(--text); font-family: var(--font-body); }
 button, select, input, textarea { font-family: inherit; }
+/* iOS zooms into any field under 16px when it's focused, which knocked the sheets off-screen */
+input, select, textarea { font-size: 16px !important; }
+body.sheet-open { position: fixed; left: 0; right: 0; overflow: hidden; }
+.modal-overlay { overscroll-behavior: contain; touch-action: none; }
+.modal-sheet { overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
+@keyframes rowFlash { 0% { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-t); } 100% { box-shadow: inset 0 0 0 2px transparent; } }
+.just-changed { animation: rowFlash 1.6s ease-out; }
 #app { max-width: 520px; padding: calc(8px + env(safe-area-inset-top, 0px)) 16px calc(150px + env(safe-area-inset-bottom, 0px)); }
 
 /* bottom tab bar */
@@ -626,7 +633,7 @@ button, select, input, textarea { font-family: inherit; }
 
 <script>
   // ================= CONFIG =================
-  var APP_VERSION = '2.1.2';
+  var APP_VERSION = '2.2.0';
   var DEFAULT_REASONS = [
     ['MC', 'MC'], ['AM MA', 'Out'], ['PM MA', 'Out'], ['OSL', 'Leave'], ['LL', 'Leave'],
     ['OFF', 'Leave'], ['RSO', 'Out'], ['OOC', 'Out'], ['ASA CURRENT', 'OnDuty'], ['ASA OUTGOING', 'OnDuty'],
@@ -1057,12 +1064,27 @@ button, select, input, textarea { font-family: inherit; }
    *  their ORD date itself and is gone from the day after, so any earlier date (e.g. reopening an older parade state
    *  via Change Date) still shows them as normal. An ORD with no date
    *  recorded (marked before this field existed) counts as gone on every date. */
-  function hasOrdedBy_(e, dateIso) {
+  function slotIdx_(s) { return s === 'PM' ? 1 : s === 'STAYIN' ? 2 : 0; }
+  /** ORD'd once past their last parade: the ORD date's ordSession (default
+   *  Stay-in, i.e. the whole ORD date). Without a session only the date counts. */
+  function hasOrdedBy_(e, dateIso, sess) {
     if (!isTrue(e.isORD)) return false;
     if (!e.ordDate) return true;
-    return (dateIso || APP.date) > e.ordDate; // still on parade on the ORD date itself
+    var d = dateIso || APP.date;
+    if (d !== e.ordDate) return d > e.ordDate;
+    if (!sess) return false;
+    return slotIdx_(sess) > slotIdx_(e.ordSession || 'STAYIN');
   }
-  function isActiveForParade_(e) { return !isTrue(e.isExcluded) && !hasOrdedBy_(e, APP.date); }
+  /** Not on the roll yet before their first parade (startDate + startSession).
+   *  No start date = has always been here. */
+  function hasStartedBy_(e, dateIso, sess) {
+    if (!e.startDate) return true;
+    var d = dateIso || APP.date;
+    if (d !== e.startDate) return d > e.startDate;
+    return slotIdx_(sess || 'STAYIN') >= slotIdx_(e.startSession || 'AM');
+  }
+  function onRollAt_(e, dateIso, sess) { return hasStartedBy_(e, dateIso, sess) && !hasOrdedBy_(e, dateIso, sess); }
+  function isActiveForParade_(e, sess) { return !isTrue(e.isExcluded) && onRollAt_(e, APP.date, sess || session); }
   function bucketForReasonLocal(reason) { return REASON_BUCKET[reason] || 'Out'; }
   /** CDS/CDO are independent per session — picking one for AM never touches
    *  PM's, and vice versa. These just resolve which dailyDuty field a given
@@ -1081,7 +1103,7 @@ button, select, input, textarea { font-family: inherit; }
   function paradeCounts(sess) {
     var c = { In: 0, Out: 0, OnDuty: 0, Leave: 0, MC: 0 };
     APP.employees.forEach(function (e) {
-      if (!isActiveForParade_(e)) return;
+      if (!isActiveForParade_(e, sess)) return;
       if (sess === 'STAYIN' && !isTrue(e.isStayIn)) return;
       var a = attFor(e.id, sess);
       c[a.bucket] = (c[a.bucket] || 0) + 1;
@@ -1264,7 +1286,7 @@ button, select, input, textarea { font-family: inherit; }
   function employeeGroupsHtml() {
     var html = '', any = false;
     APP.subUnits.map(function (s) { return s.name; }).forEach(function (groupName) {
-      var members = APP.employees.filter(function (e) { return e.subUnit === groupName && !hasOrdedBy_(e, APP.date); });
+      var members = APP.employees.filter(function (e) { return e.subUnit === groupName && onRollAt_(e, APP.date, session); });
       var rows = members.map(function (e) {
         if (isTrue(e.isExcluded)) {
           if (paradeFilter !== 'ALL') return '';
@@ -1353,6 +1375,7 @@ button, select, input, textarea { font-family: inherit; }
       }
       row.addEventListener('pointerdown', function (ev) {
         if (ev.button && ev.button !== 0) return;
+        if (sheetIsOpen_()) return;
         active = true; moved = false; swiping = false; held = false; dx = 0; startX = ev.clientX; startY = ev.clientY;
         row.classList.add('pressing');
         if (!excluded) timer = setTimeout(function () {
@@ -1378,6 +1401,7 @@ button, select, input, textarea { font-family: inherit; }
       });
       row.addEventListener('pointerup', function () {
         if (!active) return;
+        if (sheetIsOpen_()) { reset(); return; }
         var wasSwipe = swiping, wasMoved = moved, wasHeld = held, d = dx;
         reset();
         if (wasHeld) return;
@@ -1642,13 +1666,43 @@ button, select, input, textarea { font-family: inherit; }
       });
     }
   }
-  function closeModal() { document.getElementById('modalRoot').innerHTML = ''; render(); }
+  function closeModal() { document.getElementById('modalRoot').innerHTML = ''; unlockScroll_(); render(); }
+  /** While a sheet is open the page behind it is pinned in place: it can't be
+   *  scrolled and its rows can't be tapped. On close it goes back to exactly
+   *  where it was. */
+  var lockedY = null;
+  function lockScroll_() {
+    if (lockedY !== null) return;
+    lockedY = window.scrollY;
+    document.body.style.top = (-lockedY) + 'px';
+    document.body.classList.add('sheet-open');
+  }
+  function unlockScroll_() {
+    if (lockedY === null) return;
+    var y = lockedY; lockedY = null;
+    document.body.classList.remove('sheet-open');
+    document.body.style.top = '';
+    window.scrollTo(0, y);
+  }
+  function sheetIsOpen_() { var r = document.getElementById('modalRoot'); return !!(r && r.children.length); }
+  /** Who was just marked: their row flashes once and is scrolled into view if
+   *  the list moved (e.g. a filter hid them). */
+  var justChangedEmp = null;
+  function flashChangedRow_() {
+    if (!justChangedEmp || sheetIsOpen_() || document.body.classList.contains('sheet-open')) return;
+    var id = justChangedEmp; justChangedEmp = null;
+    var row = document.querySelector('.emprow[data-emp="' + id + '"], [data-histedit="' + id + '"]');
+    if (!row) return;
+    var r = row.getBoundingClientRect();
+    if (r.top < 60 || r.bottom > window.innerHeight - 150) row.scrollIntoView({ block: 'center' });
+    row.classList.remove('just-changed'); void row.offsetWidth; row.classList.add('just-changed');
+  }
 
   // ================= SAVE / SNAPSHOT =================
   function buildSnapshot(sess) {
     var isStayIn = sess === 'STAYIN';
     var counts = paradeCounts(sess);
-    var activeEmployees = APP.employees.filter(function (e) { return isActiveForParade_(e) && (!isStayIn || isTrue(e.isStayIn)); });
+    var activeEmployees = APP.employees.filter(function (e) { return isActiveForParade_(e, sess) && (!isStayIn || isTrue(e.isStayIn)); });
     if (isStayIn) activeEmployees = stayInSorted_(activeEmployees);
     var total = activeEmployees.length;
     var cdsId = APP.dailyDuty[cdsFieldFor_(sess)];
@@ -1983,6 +2037,7 @@ button, select, input, textarea { font-family: inherit; }
     applyReasonPick_(empId, reasonName, reasonStr, opts, null, null);
   }
   function applyReasonPick_(empId, reasonName, reasonStr, opts, running, choice, aheadOnly) {
+    justChangedEmp = empId;
     var removed = aheadOnly ? [] : clearAtSlot_(empId, APP.date, session, choice === 'once' && running ? running.id : null);
     if (running && choice === 'end') {
       if (spanStartKey_(running) === slotKey_(APP.date, session)) { removeRecordLocal_(running); removed.push(running); }
@@ -2009,6 +2064,7 @@ button, select, input, textarea { font-family: inherit; }
     applyMark_(empId, status, null, null);
   }
   function applyMark_(empId, status, running, choice) {
+    justChangedEmp = empId;
     var removed = clearAtSlot_(empId, APP.date, session, choice === 'once' && running ? running.id : null);
     var note = '';
     if (running && choice === 'end') {
@@ -2187,7 +2243,7 @@ button, select, input, textarea { font-family: inherit; }
     var groupNames = sortGroupNamesBySubUnitOrder_(APP.subUnits.map(function (s) { return s.name; }));
     var html = '', any = false;
     groupNames.forEach(function (groupName) {
-      var members = stayInSorted_(APP.employees.filter(function (e) { return e.subUnit === groupName && isTrue(e.isStayIn) && !hasOrdedBy_(e, APP.date); }));
+      var members = stayInSorted_(APP.employees.filter(function (e) { return e.subUnit === groupName && isTrue(e.isStayIn) && onRollAt_(e, APP.date, 'STAYIN'); }));
       var rows = members.map(function (e, idx) {
         if (stayInArrange) return stayInArrangeRowHtml_(e, idx === 0, idx === members.length - 1);
         if (isTrue(e.isExcluded)) { if (paradeFilter !== 'ALL') return ''; return empRowHtml(e, null); }
@@ -2204,8 +2260,8 @@ button, select, input, textarea { font-family: inherit; }
   }
   function stayInHtml() {
     var counts = paradeCounts('STAYIN');
-    var total = APP.employees.filter(function (e) { return isActiveForParade_(e) && isTrue(e.isStayIn); }).length;
-    var cdsOptions = APP.employees.filter(function (e) { return e.isCDS && isTrue(e.isStayIn) && isActiveForParade_(e); });
+    var total = APP.employees.filter(function (e) { return isActiveForParade_(e, 'STAYIN') && isTrue(e.isStayIn); }).length;
+    var cdsOptions = APP.employees.filter(function (e) { return e.isCDS && isTrue(e.isStayIn) && isActiveForParade_(e, 'STAYIN'); });
     var html = paradeHeaderHtml_(true);
     html += statBlockHtml_(counts, total);
     html += exportBtnHtml_(true);
@@ -2231,7 +2287,7 @@ button, select, input, textarea { font-family: inherit; }
     var exportBtn = document.getElementById('btnStayInExport');
     if (exportBtn) exportBtn.addEventListener('click', function () {
       var cdsEmp = APP.employees.filter(function (e) { return e.id === APP.dailyDuty.stayInCdsEmployeeId; })[0];
-      var people = stayInSorted_(APP.employees.filter(function (e) { return isActiveForParade_(e) && isTrue(e.isStayIn); })).map(function (e) {
+      var people = stayInSorted_(APP.employees.filter(function (e) { return isActiveForParade_(e, 'STAYIN') && isTrue(e.isStayIn); })).map(function (e) {
         var a = attFor(e.id, 'STAYIN');
         return { rank: e.rank, name: e.name, subUnit: e.subUnit, status: a.status, reason: a.reason, bucket: a.bucket };
       });
@@ -2622,7 +2678,8 @@ button, select, input, textarea { font-family: inherit; }
       var badges = [];
       if (e.isCDS) badges.push('<span class="badge badge-cds">CDS</span>');
       if (e.isStayIn) badges.push('<span class="badge badge-stayin">STAY-IN</span>');
-      if (e.isORD) badges.push('<span class="badge badge-ord">ORD' + (e.ordDate ? ' ' + formatSlashDate_(e.ordDate) : ' · no date') + '</span>');
+      if (e.startDate) badges.push('<span class="badge">FROM ' + formatSlashDate_(e.startDate) + ' ' + SESSION_SHORT[e.startSession || 'AM'] + '</span>');
+      if (e.isORD) badges.push('<span class="badge badge-ord">ORD' + (e.ordDate ? ' ' + formatSlashDate_(e.ordDate) + (e.ordSession ? ' ' + SESSION_SHORT[e.ordSession] : '') : ' · no date') + '</span>');
       var meta = badges.length ? badges.join(' ') : '';
       var peers = APP.employees.filter(function (x) { return x.subUnit === e.subUnit; });
       var pi = peers.indexOf(e);
@@ -3087,6 +3144,7 @@ button, select, input, textarea { font-family: inherit; }
       showToast('Delete failed — ' + (err && err.message ? err.message : 'see Logcat/Console.'));
     }
   }
+  function sessOpts_(v) { return [['AM', 'AM'], ['PM', 'PM'], ['STAYIN', 'Stay-in']].map(function (o) { return '<option value="' + o[0] + '"' + (v === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join(''); }
   function employeeFormModal(existing) {
     var html = '<div class="modal-overlay" id="modalOverlay"><div class="modal-sheet">' +
       '<h3>' + (existing ? 'Edit' : 'Add') + ' Employee</h3>' +
@@ -3094,11 +3152,14 @@ button, select, input, textarea { font-family: inherit; }
       '<div class="field-row"><label>Rank</label><select id="empRank">' + EMPLOYEE_RANKS.map(function (r) { return '<option ' + (existing && existing.rank === r ? 'selected' : '') + '>' + r + '</option>'; }).join('') + '</select></div>' +
       '<div class="field-row"><label>Name</label><input type="text" id="empName" value="' + esc(existing ? existing.name : '') + '"></div></div>' +
       '<div class="field-row"><label>Sub-Unit</label><select id="empSubUnit">' + APP.subUnits.map(function (s) { return '<option ' + (existing && existing.subUnit === s.name ? 'selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="field-row-2" style="margin-top:4px;"><div class="field-row"><label>First parade (blank = always here)</label><input type="date" id="empStartDate" value="' + esc(existing && existing.startDate ? existing.startDate : '') + '"></div>' +
+      '<div class="field-row"><label>Parade</label><select id="empStartSession">' + sessOpts_(existing && existing.startSession ? existing.startSession : 'PM') + '</select></div></div>' +
       '<div class="toggle-row"><span>CDS</span><input type="checkbox" id="empIsCDS" ' + (existing && existing.isCDS ? 'checked' : '') + '></div>' +
       '<div class="toggle-row"><span>Stay-In</span><input type="checkbox" id="empIsStayIn" ' + (existing && existing.isStayIn ? 'checked' : '') + '></div>' +
       '<div class="toggle-row"><span>ORD</span><input type="checkbox" id="empIsORD" ' + (existing && existing.isORD ? 'checked' : '') + '></div>' +
-      '<div class="field-row" id="empOrdDateRow" style="margin-top:8px;' + (existing && existing.isORD ? '' : 'display:none;') + '"><label>ORD date (last day they appear on parade)</label>' +
+      '<div class="field-row-2" id="empOrdDateRow" style="margin-top:8px;' + (existing && existing.isORD ? '' : 'display:none;') + '"><div class="field-row"><label>ORD date (last day on parade)</label>' +
       '<input type="date" id="empOrdDate" value="' + esc(existing && existing.ordDate ? existing.ordDate : '') + '"></div>' +
+      '<div class="field-row"><label>Last parade</label><select id="empOrdSession">' + sessOpts_(existing && existing.ordSession ? existing.ordSession : 'PM') + '</select></div></div>' +
       '<button class="btn full" id="saveEmpBtn" style="margin:10px 0 8px;">SAVE</button>' +
       '<button class="modal-close" id="modalClose">CANCEL</button></div></div>';
     document.getElementById('modalRoot').innerHTML = html;
@@ -3112,7 +3173,9 @@ button, select, input, textarea { font-family: inherit; }
       var isOrd = ordBox.checked;
       var ordDate = isOrd ? document.getElementById('empOrdDate').value : '';
       if (isOrd && !ordDate) { showToast('Set the ORD date so older parade states still show them.'); return; }
-      var rec = {
+      var startDate = document.getElementById('empStartDate').value;
+      if (isOrd && startDate && ordDate < startDate) { showToast('The ORD date is before their first parade.'); return; }
+      var rec = Object.assign({}, existing || {}, {
         id: existing ? existing.id : uid_(),
         rank: document.getElementById('empRank').value,
         name: name,
@@ -3122,8 +3185,11 @@ button, select, input, textarea { font-family: inherit; }
         isExcluded: existing ? existing.isExcluded : false,
         isORD: isOrd,
         ordDate: ordDate,
+        ordSession: isOrd ? document.getElementById('empOrdSession').value : '',
+        startDate: startDate,
+        startSession: startDate ? document.getElementById('empStartSession').value : '',
         order: existing && typeof existing.order === 'number' ? existing.order : nextEmployeeOrder_()
-      };
+      });
       try {
         await idbBulkPut('employees', [rec]);
         setEmployees_(await idbGetAll('employees'));
@@ -3771,8 +3837,8 @@ button, select, input, textarea { font-family: inherit; }
   async function saveHistoryViewEdits_() {
     var cdsInput = document.getElementById('histEditCds');
     var cdoInput = document.getElementById('histEditCdo');
-    if (cdsInput) historyViewMeta.cds = cdsInput.value.trim();
-    if (cdoInput) historyViewMeta.cdo = cdoInput.value.trim();
+    if (cdsInput) historyViewMeta.cds = cdsInput.value;
+    if (cdoInput) historyViewMeta.cdo = cdoInput.value;
     var h = historyList.filter(function (x) { return x.key === historyViewKey; })[0];
     if (!h) return;
     h.snapshot.people = historyViewPeople;
@@ -3859,8 +3925,14 @@ button, select, input, textarea { font-family: inherit; }
       html += '<div class="chiprow"><button class="chip ' + (historyViewSubFilter === 'ALL' ? 'active' : '') + '" data-histview-subfilter="ALL">ALL SUB-UNITS</button>' +
         subUnitsInSnap.map(function (n) { return '<button class="chip ' + (historyViewSubFilter === n ? 'active' : '') + '" data-histview-subfilter="' + esc(n) + '">' + esc(n) + '</button>'; }).join('') + '</div>';
     }
-    html += '<div class="selector-row"><label>CDS</label>' + (historyViewEditMode ? '<input type="text" id="histEditCds" value="' + esc(meta.cds || '') + '" style="flex:1;background:var(--panel-2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px;">' : '<div class="selector-static">' + esc(meta.cds || '—') + '</div>') + '</div>';
-    if (!isStayIn) html += '<div class="selector-row"><label>CDO</label>' + (historyViewEditMode ? '<input type="text" id="histEditCdo" value="' + esc(meta.cdo || '') + '" style="flex:1;background:var(--panel-2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px;">' : '<div class="selector-static">' + esc(meta.cdo || '—') + '</div>') + '</div>';
+    var pick = function (id, current, names) {
+      if (current && names.indexOf(current) === -1) names = [current].concat(names);
+      return '<select id="' + id + '"><option value="">None</option>' + names.map(function (n) { return '<option' + (n === current ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('') + '</select>';
+    };
+    var cdsNames = sortPeopleBySubUnitOrder_(APP.employees.filter(function (e) { return e.isCDS && onRollAt_(e, meta.date, meta.session) && (!isStayIn || isTrue(e.isStayIn)); })).map(function (e) { return e.rank + ' ' + e.name; });
+    var cdoNames = APP.superiors.filter(function (x) { return x.isCDO; }).map(function (x) { return x.rank + ' ' + x.name; });
+    html += '<div class="selector-row"><label>CDS</label>' + (historyViewEditMode ? pick('histEditCds', meta.cds || '', cdsNames) : '<div class="selector-static">' + esc(meta.cds || '—') + '</div>') + '</div>';
+    if (!isStayIn) html += '<div class="selector-row"><label>CDO</label>' + (historyViewEditMode ? pick('histEditCdo', meta.cdo || '', cdoNames) : '<div class="selector-static">' + esc(meta.cdo || '—') + '</div>') + '</div>';
     html += '<div class="chiprow">' + ['ALL', 'IN', 'OUT', 'ONDUTY', 'LEAVE', 'MC'].map(function (k) {
       var labels = { ALL: 'ALL', IN: 'IN', OUT: 'OUT', ONDUTY: 'ON DUTY', LEAVE: 'LEAVES', MC: 'MC' };
       return '<button class="chip ' + (historyViewFilter === k ? 'active' : '') + '" data-histview-filter="' + k + '">' + labels[k] + '</button>';
@@ -3885,6 +3957,10 @@ button, select, input, textarea { font-family: inherit; }
     if (deleteBtn) deleteBtn.addEventListener('click', function () { deleteHistoryRecord_(historyViewKey); });
     var saveEditsBtn = document.getElementById('btnHistorySaveEdits');
     if (saveEditsBtn) saveEditsBtn.addEventListener('click', saveHistoryViewEdits_);
+    [['histEditCds', 'cds'], ['histEditCdo', 'cdo']].forEach(function (pair) {
+      var el = document.getElementById(pair[0]);
+      if (el) el.addEventListener('change', function () { historyViewMeta[pair[1]] = el.value; historyViewDirty = true; render(); });
+    });
     document.querySelectorAll('[data-histedit]').forEach(function (row) {
       row.addEventListener('click', function () { openHistoryEditPersonModal_(row.getAttribute('data-histedit')); });
     });
@@ -3908,8 +3984,11 @@ button, select, input, textarea { font-family: inherit; }
     else if (mainTab === 'backup') html = backupHtml();
     else if (mainTab === 'guide') html = guideHtml();
     else html = updateDataHtml();
+    var keepY = window.scrollY;
     if (fromMore) html = '<button class="back-link" id="btnBackToMore" style="all:unset;cursor:pointer;color:var(--accent);font-size:15px;font-weight:600;min-height:44px;display:inline-flex;align-items:center;">‹ More</button>' + html;
     view.innerHTML = html;
+    if (!document.body.classList.contains('sheet-open')) window.scrollTo(0, keepY);
+    setTimeout(flashChangedRow_, 40); // after a closing sheet has put the page back
 
     var nk = navKey_();
     document.querySelectorAll('.maintab').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-tab') === nk); });
@@ -3928,6 +4007,8 @@ button, select, input, textarea { font-family: inherit; }
   }
 
   document.addEventListener('DOMContentLoaded', function () {
+    var mr = document.getElementById('modalRoot');
+    if (mr && window.MutationObserver) new MutationObserver(function () { if (mr.children.length) lockScroll_(); else unlockScroll_(); }).observe(mr, { childList: true });
     document.querySelectorAll('.maintab').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var newTab = btn.getAttribute('data-tab');
